@@ -1,0 +1,884 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Risk Guardian - 智能风控卫士</title>
+    
+    <!-- TailwindCSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Svelte CDN (Svelte 4) -->
+    <script src="https://unpkg.com/svelte@4.2.8/dist/svelte.min.js"></script>
+    
+    <!-- ApexCharts for visualizations -->
+    <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+    
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        'sans': ['Inter', 'system-ui', 'sans-serif']
+                    },
+                    colors: {
+                        risk: {
+                            critical: '#ef4444',
+                            high: '#f97316',
+                            medium: '#eab308',
+                            low: '#22c55e',
+                            info: '#3b82f6'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    
+    <style>
+        [v-cloak] { display: none; }
+        .animate-pulse-slow { animation: pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+        .gradient-bg { background: linear-gradient(135deg, #1e3a5f 0%, #0f172a 100%); }
+        .glass-card { backdrop-filter: blur(10px); background: rgba(255, 255, 255, 0.05); }
+        
+        /* Custom scrollbar */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #1e293b; }
+        ::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #64748b; }
+        
+        /* Agent status indicators */
+        .agent-active { animation: pulse 2s infinite; }
+        
+        /* Loading spinner */
+        .spinner {
+            border: 3px solid rgba(255, 255, 255, 0.1);
+            border-top-color: #3b82f6;
+            border-radius: 50%;
+            width: 24px;
+            height: 24px;
+            animation: spin 1s linear infinite;
+        }
+        
+        @keyframes spin { to { transform: rotate(360deg); } }
+        
+        /* Risk level badges */
+        .risk-badge { @apply px-2 py-0.5 rounded text-xs font-medium; }
+        .risk-critical { @apply bg-red-500/20 text-red-400 border border-red-500/30; }
+        .risk-high { @apply bg-orange-500/20 text-orange-400 border border-orange-500/30; }
+        .risk-medium { @apply bg-yellow-500/20 text-yellow-400 border border-yellow-500/30; }
+        .risk-low { @apply bg-green-500/20 text-green-400 border border-green-500/30; }
+        .risk-info { @apply bg-blue-500/20 text-blue-400 border border-blue-500/30; }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen">
+    <div id="app">
+        <!-- Loading State -->
+        <div id="loading" class="flex items-center justify-center h-screen">
+            <div class="text-center">
+                <div class="spinner mx-auto mb-4"></div>
+                <p class="text-slate-400">智能风控卫士加载中...</p>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        // ========== 全局状态管理 ==========
+        const state = {
+            activeTab: 'dashboard',
+            metrics: null,
+            risks: [],
+            rules: [],
+            tasks: [],
+            auditLogs: [],
+            agents: {},
+            dashboardData: null,
+            isLoading: true,
+            error: null,
+            selectedRisk: null,
+            traceChain: null,
+            complianceReport: null
+        };
+
+        // ========== API 服务 ==========
+        const API_BASE = '/api';
+        
+        const api = {
+            async fetchDashboard() {
+                const res = await fetch(`${API_BASE}/dashboard`);
+                return res.json();
+            },
+            
+            async fetchMetrics() {
+                const res = await fetch(`${API_BASE}/metrics`);
+                return res.json();
+            },
+            
+            async fetchRisks(limit = 100) {
+                const res = await fetch(`${API_BASE}/risks?limit=${limit}`);
+                const data = await res.json();
+                return data.risks;
+            },
+            
+            async fetchRules(enabledOnly = false) {
+                const res = await fetch(`${API_BASE}/rules?enabled_only=${enabledOnly}`);
+                const data = await res.json();
+                return data.rules;
+            },
+            
+            async fetchTasks(limit = 50) {
+                const res = await fetch(`${API_BASE}/tasks?limit=${limit}`);
+                const data = await res.json();
+                return data.tasks;
+            },
+            
+            async fetchAuditLogs(limit = 100) {
+                const res = await fetch(`${API_BASE}/audit-logs?limit=${limit}`);
+                const data = await res.json();
+                return data.logs;
+            },
+            
+            async fetchAgents() {
+                const res = await fetch(`${API_BASE}/agents`);
+                const data = await res.json();
+                return data.agents;
+            },
+            
+            async assessSituation(scope = []) {
+                const res = await fetch(`${API_BASE}/agents/sentinel/assess`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ scope })
+                });
+                return res.json();
+            },
+            
+            async scanEvent(eventData) {
+                const res = await fetch(`${API_BASE}/agents/scanner/scan`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ event_data: eventData })
+                });
+                return res.json();
+            },
+            
+            async assessRisk(riskId) {
+                const res = await fetch(`${API_BASE}/agents/evaluator/assess/${riskId}`, {
+                    method: 'POST'
+                });
+                return res.json();
+            },
+            
+            async mitigateRisk(riskId) {
+                const res = await fetch(`${API_BASE}/agents/mitigator/mitigate/${riskId}`, {
+                    method: 'POST'
+                });
+                return res.json();
+            },
+            
+            async buildTraceChain(riskId) {
+                const res = await fetch(`${API_BASE}/agents/auditor/trace/${riskId}`, {
+                    method: 'POST'
+                });
+                return res.json();
+            },
+            
+            async generateComplianceReport(framework, periodStart, periodEnd) {
+                const res = await fetch(`${API_BASE}/agents/auditor/compliance-report`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        framework,
+                        period_start: periodStart,
+                        period_end: periodEnd
+                    })
+                });
+                return res.json();
+            },
+            
+            async createRisk(eventData) {
+                const res = await fetch(`${API_BASE}/risks`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(eventData)
+                });
+                return res.json();
+            },
+            
+            async createTask(mode, scope, priority = 'normal') {
+                const res = await fetch(`${API_BASE}/tasks`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ mode, scope, priority })
+                });
+                return res.json();
+            },
+            
+            async sendSlackNotification(text, severity) {
+                const res = await fetch(`${API_BASE}/notifications/slack`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ text, severity, channel: '#risk-alerts' })
+                });
+                return res.json();
+            }
+        };
+
+        // ========== 工具函数 ==========
+        const utils = {
+            formatDate(dateStr) {
+                if (!dateStr) return '-';
+                const date = new Date(dateStr);
+                return date.toLocaleString('zh-CN');
+            },
+            
+            getRiskLevelClass(level) {
+                const classes = {
+                    'critical': 'risk-critical',
+                    'high': 'risk-high',
+                    'medium': 'risk-medium',
+                    'low': 'risk-low',
+                    'info': 'risk-info'
+                };
+                return classes[level] || 'risk-info';
+            },
+            
+            getRiskLevelColor(level) {
+                const colors = {
+                    'critical': '#ef4444',
+                    'high': '#f97316',
+                    'medium': '#eab308',
+                    'low': '#22c55e',
+                    'info': '#3b82f6'
+                };
+                return colors[level] || '#3b82f6';
+            },
+            
+            formatUptime(seconds) {
+                const hours = Math.floor(seconds / 3600);
+                const minutes = Math.floor((seconds % 3600) / 60);
+                return `${hours}h ${minutes}m`;
+            },
+            
+            getAgentStatusColor(status) {
+                const colors = {
+                    'idle': 'bg-green-500',
+                    'assessing': 'bg-blue-500',
+                    'running': 'bg-yellow-500',
+                    'error': 'bg-red-500'
+                };
+                return colors[status] || 'bg-slate-500';
+            }
+        };
+
+        // ========== Svelte 应用 ==========
+        function createApp() {
+            return new SvelteComponent({
+                target: document.getElementById('app'),
+                data() {
+                    return { ...state };
+                },
+                async onmount() {
+                    await this.loadAllData();
+                    document.getElementById('loading').style.display = 'none';
+                    this.set({ isLoading: false });
+                },
+                methods: {
+                    async loadAllData() {
+                        try {
+                            const [dashboard, rules, tasks, auditLogs, agents] = await Promise.all([
+                                api.fetchDashboard(),
+                                api.fetchRules(true),
+                                api.fetchTasks(20),
+                                api.fetchAuditLogs(50),
+                                api.fetchAgents()
+                            ]);
+                            
+                            this.set({
+                                dashboardData: dashboard,
+                                metrics: dashboard.metrics,
+                                risks: dashboard.recent_risks,
+                                rules: rules,
+                                tasks: dashboard.recent_tasks,
+                                auditLogs: auditLogs,
+                                agents: agents,
+                                error: null
+                            });
+                            
+                            this.initCharts();
+                        } catch (err) {
+                            console.error('Failed to load data:', err);
+                            this.set({ error: err.message });
+                        }
+                    },
+                    
+                    initCharts() {
+                        // Risk Distribution Chart
+                        if (this.get().metrics) {
+                            const metrics = this.get().metrics;
+                            const riskChartOptions = {
+                                chart: {
+                                    type: 'donut',
+                                    height: 280,
+                                    background: 'transparent'
+                                },
+                                labels: ['Critical', 'High', 'Medium', 'Low'],
+                                series: [
+                                    metrics.critical_risks,
+                                    metrics.high_risks,
+                                    metrics.medium_risks,
+                                    metrics.low_risks
+                                ],
+                                colors: ['#ef4444', '#f97316', '#eab308', '#22c55e'],
+                                legend: {
+                                    position: 'bottom',
+                                    labels: { colors: '#94a3b8' }
+                                },
+                                dataLabels: {
+                                    enabled: true,
+                                    formatter: (val) => `${Math.round(val)}%`
+                                }
+                            };
+                            
+                            if (document.getElementById('riskChart')) {
+                                new ApexCharts(document.getElementById('riskChart'), riskChartOptions).render();
+                            }
+                            
+                            // Risk Trend Chart (simulated)
+                            const trendOptions = {
+                                chart: {
+                                    type: 'area',
+                                    height: 200,
+                                    background: 'transparent',
+                                    toolbar: { show: false }
+                                },
+                                stroke: { curve: 'smooth', width: 2 },
+                                fill: {
+                                    type: 'gradient',
+                                    gradient: {
+                                        shadeIntensity: 1,
+                                        opacityFrom: 0.4,
+                                        opacityTo: 0.1
+                                    }
+                                },
+                                colors: ['#3b82f6'],
+                                series: [{
+                                    name: 'Risk Events',
+                                    data: [12, 15, 8, 22, 18, 25, 20, 28, 24, 32]
+                                }],
+                                xaxis: {
+                                    categories: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Mon', 'Tue', 'Wed'],
+                                    labels: { style: { colors: '#94a3b8' } }
+                                },
+                                yaxis: { labels: { style: { colors: '#94a3b8' } } },
+                                tooltip: { theme: 'dark' }
+                            };
+                            
+                            if (document.getElementById('trendChart')) {
+                                new ApexCharts(document.getElementById('trendChart'), trendOptions).render();
+                            }
+                        }
+                    },
+                    
+                    switchTab(tab) {
+                        this.set({ activeTab: tab });
+                    },
+                    
+                    async refreshData() {
+                        this.set({ isLoading: true });
+                        await this.loadAllData();
+                        this.set({ isLoading: false });
+                    },
+                    
+                    async runSituationAssessment() {
+                        const result = await api.assessSituation();
+                        alert(`态势评估完成:\n\n风险等级: ${result.overall_risk_level}\n风险趋势: ${result.risk_trend}\n活跃威胁: ${result.active_threats}\n推荐模式: ${result.recommended_mode}`);
+                        await this.refreshData();
+                    },
+                    
+                    async runDeepAudit() {
+                        if (confirm('确定要启动深度审计吗？这将触发完整的风控扫描。')) {
+                            await api.createTask('deep_audit', ['all'], 'high');
+                            alert('深度审计任务已创建，请稍后查看结果。');
+                            await this.refreshData();
+                        }
+                    },
+                    
+                    async assessRisk(riskId) {
+                        try {
+                            const result = await api.assessRisk(riskId);
+                            alert(`风险评估完成！\n\n评分: ${result.assessment.score.toFixed(2)}\n影响分: ${result.assessment.impact_score.toFixed(2)}\n可能性: ${result.assessment.likelihood_score.toFixed(2)}`);
+                            await this.refreshData();
+                        } catch (err) {
+                            alert('评估失败: ' + err.message);
+                        }
+                    },
+                    
+                    async mitigateRisk(riskId) {
+                        if (confirm('确定要执行风险处置吗？')) {
+                            try {
+                                const result = await api.mitigateRisk(riskId);
+                                alert(`处置完成！\n\n执行结果: ${result.execution_result.actions_succeeded}/${result.execution_result.actions_executed} 成功`);
+                                await this.refreshData();
+                            } catch (err) {
+                                alert('处置失败: ' + err.message);
+                            }
+                        }
+                    },
+                    
+                    async viewTraceChain(riskId) {
+                        try {
+                            const result = await api.buildTraceChain(riskId);
+                            this.set({ traceChain: result.trace_chain });
+                        } catch (err) {
+                            alert('获取追溯链失败: ' + err.message);
+                        }
+                    },
+                    
+                    async generateReport() {
+                        const frameworks = ['GDPR', 'SOC2', 'ISO27001', 'PCI-DSS'];
+                        const framework = prompt(`请输入合规框架:\n${frameworks.join(', ')}`);
+                        if (framework && frameworks.includes(framework)) {
+                            const end = new Date().toISOString();
+                            const start = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+                            try {
+                                const result = await api.generateComplianceReport(framework, start, end);
+                                this.set({ complianceReport: result });
+                                alert(`合规报告生成完成!\n\n合规率: ${result.summary.compliance_rate.toFixed(1)}%\n要求数: ${result.summary.total_requirements}\n合规项: ${result.summary.compliant}`);
+                            } catch (err) {
+                                alert('报告生成失败: ' + err.message);
+                            }
+                        }
+                    },
+                    
+                    async sendTestNotification() {
+                        const text = prompt('输入通知内容:');
+                        if (text) {
+                            await api.sendSlackNotification(text, 'high');
+                            alert('通知已发送（占位实现）');
+                        }
+                    }
+                },
+                template: `
+                    <div class="min-h-screen gradient-bg">
+                        <!-- Header -->
+                        <header class="bg-slate-800/50 border-b border-slate-700 px-6 py-4">
+                            <div class="flex items-center justify-between">
+                                <div class="flex items-center space-x-4">
+                                    <div class="flex items-center space-x-3">
+                                        <div class="w-10 h-10 bg-gradient-to-br from-blue-500 to-purple-600 rounded-lg flex items-center justify-center">
+                                            <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path>
+                                            </svg>
+                                        </div>
+                                        <div>
+                                            <h1 class="text-xl font-bold text-white">Smart Risk Guardian</h1>
+                                            <p class="text-xs text-slate-400">智能风控卫士 v1.0</p>
+                                        </div>
+                                    </div>
+                                </div>
+                                
+                                <div class="flex items-center space-x-4">
+                                    <!-- System Status -->
+                                    <div class="flex items-center space-x-2 px-3 py-1.5 bg-green-500/10 border border-green-500/30 rounded-full">
+                                        <div class="w-2 h-2 bg-green-500 rounded-full agent-active"></div>
+                                        <span class="text-sm text-green-400">系统正常</span>
+                                    </div>
+                                    
+                                    <!-- Refresh Button -->
+                                    <button onclick="location.reload()" class="p-2 hover:bg-slate-700 rounded-lg transition">
+                                        <svg class="w-5 h-5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+                                        </svg>
+                                    </button>
+                                </div>
+                            </div>
+                        </header>
+                        
+                        <!-- Navigation Tabs -->
+                        <nav class="bg-slate-800/30 border-b border-slate-700 px-6">
+                            <div class="flex space-x-1">
+                                <button 
+                                    onclick={() => this.switchTab('dashboard')}
+                                    class="px-4 py-3 text-sm font-medium transition border-b-2 {{activeTab === 'dashboard' ? 'text-blue-400 border-blue-400' : 'text-slate-400 border-transparent hover:text-white'}}">
+                                    仪表盘
+                                </button>
+                                <button 
+                                    onclick={() => this.switchTab('risks')}
+                                    class="px-4 py-3 text-sm font-medium transition border-b-2 {{activeTab === 'risks' ? 'text-blue-400 border-blue-400' : 'text-slate-400 border-transparent hover:text-white'}}">
+                                    风险事件
+                                </button>
+                                <button 
+                                    onclick={() => this.switchTab('rules')}
+                                    class="px-4 py-3 text-sm font-medium transition border-b-2 {{activeTab === 'rules' ? 'text-blue-400 border-blue-400' : 'text-slate-400 border-transparent hover:text-white'}}">
+                                    规则管理
+                                </button>
+                                <button 
+                                    onclick={() => this.switchTab('audit')}
+                                    class="px-4 py-3 text-sm font-medium transition border-b-2 {{activeTab === 'audit' ? 'text-blue-400 border-blue-400' : 'text-slate-400 border-transparent hover:text-white'}}">
+                                    审计日志
+                                </button>
+                                <button 
+                                    onclick={() => this.switchTab('agents')}
+                                    class="px-4 py-3 text-sm font-medium transition border-b-2 {{activeTab === 'agents' ? 'text-blue-400 border-blue-400' : 'text-slate-400 border-transparent hover:text-white'}}">
+                                    Agent状态
+                                </button>
+                            </div>
+                        </nav>
+                        
+                        <!-- Main Content -->
+                        <main class="p-6">
+                            {{#if activeTab === 'dashboard'}}
+                                <!-- Dashboard View -->
+                                <div class="space-y-6">
+                                    <!-- Quick Actions -->
+                                    <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+                                        <button onclick={() => this.runSituationAssessment()} class="p-4 bg-blue-500/10 border border-blue-500/30 rounded-lg hover:bg-blue-500/20 transition">
+                                            <div class="flex items-center space-x-3">
+                                                <div class="w-10 h-10 bg-blue-500/20 rounded-lg flex items-center justify-center">
+                                                    <svg class="w-5 h-5 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path>
+                                                    </svg>
+                                                </div>
+                                                <div class="text-left">
+                                                    <p class="text-sm font-medium text-white">态势评估</p>
+                                                    <p class="text-xs text-slate-400">分析当前风险态势</p>
+                                                </div>
+                                            </div>
+                                        </button>
+                                        
+                                        <button onclick={() => this.runDeepAudit()} class="p-4 bg-purple-500/10 border border-purple-500/30 rounded-lg hover:bg-purple-500/20 transition">
+                                            <div class="flex items-center space-x-3">
+                                                <div class="w-10 h-10 bg-purple-500/20 rounded-lg flex items-center justify-center">
+                                                    <svg class="w-5 h-5 text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+                                                    </svg>
+                                                </div>
+                                                <div class="text-left">
+                                                    <p class="text-sm font-medium text-white">深度审计</p>
+                                                    <p class="text-xs text-slate-400">全面风险扫描</p>
+                                                </div>
+                                            </div>
+                                        </button>
+                                        
+                                        <button onclick={() => this.generateReport()} class="p-4 bg-green-500/10 border border-green-500/30 rounded-lg hover:bg-green-500/20 transition">
+                                            <div class="flex items-center space-x-3">
+                                                <div class="w-10 h-10 bg-green-500/20 rounded-lg flex items-center justify-center">
+                                                    <svg class="w-5 h-5 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
+                                                    </svg>
+                                                </div>
+                                                <div class="text-left">
+                                                    <p class="text-sm font-medium text-white">合规报告</p>
+                                                    <p class="text-xs text-slate-400">生成审计报告</p>
+                                                </div>
+                                            </div>
+                                        </button>
+                                        
+                                        <button onclick={() => this.sendTestNotification()} class="p-4 bg-orange-500/10 border border-orange-500/30 rounded-lg hover:bg-orange-500/20 transition">
+                                            <div class="flex items-center space-x-3">
+                                                <div class="w-10 h-10 bg-orange-500/20 rounded-lg flex items-center justify-center">
+                                                    <svg class="w-5 h-5 text-orange-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"></path>
+                                                    </svg>
+                                                </div>
+                                                <div class="text-left">
+                                                    <p class="text-sm font-medium text-white">Slack通知</p>
+                                                    <p class="text-xs text-slate-400">发送测试通知</p>
+                                                </div>
+                                            </div>
+                                        </button>
+                                    </div>
+                                    
+                                    <!-- Metrics Cards -->
+                                    {{#if metrics}}
+                                        <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
+                                            <div class="bg-slate-800/50 rounded-lg p-4 border border-slate-700">
+                                                <p class="text-sm text-slate-400 mb-1">系统运行时长</p>
+                                                <p class="text-2xl font-bold text-white">{{utils.formatUptime(metrics.uptime_seconds)}}</p>
+                                            </div>
+                                            <div class="bg-slate-800/50 rounded-lg p-4 border border-slate-700">
+                                                <p class="text-sm text-slate-400 mb-1">总风险数</p>
+                                                <p class="text-2xl font-bold text-white">{{metrics.total_risks_detected}}</p>
+                                            </div>
+                                            <div class="bg-slate-800/50 rounded-lg p-4 border border-slate-700">
+                                                <p class="text-sm text-slate-400 mb-1">待处理风险</p>
+                                                <p class="text-2xl font-bold text-orange-400">{{metrics.pending_risks}}</p>
+                                            </div>
+                                            <div class="bg-slate-800/50 rounded-lg p-4 border border-slate-700">
+                                                <p class="text-sm text-slate-400 mb-1">已解决风险</p>
+                                                <p class="text-2xl font-bold text-green-400">{{metrics.resolved_risks}}</p>
+                                            </div>
+                                            <div class="bg-slate-800/50 rounded-lg p-4 border border-slate-700">
+                                                <p class="text-sm text-slate-400 mb-1">活跃规则</p>
+                                                <p class="text-2xl font-bold text-blue-400">{{metrics.active_rules}}</p>
+                                            </div>
+                                            <div class="bg-slate-800/50 rounded-lg p-4 border border-slate-700">
+                                                <p class="text-sm text-slate-400 mb-1">审计日志</p>
+                                                <p class="text-2xl font-bold text-purple-400">{{metrics.audit_logs_count}}</p>
+                                            </div>
+                                        </div>
+                                    {{/if}}
+                                    
+                                    <!-- Charts Row -->
+                                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                                        <!-- Risk Distribution -->
+                                        <div class="bg-slate-800/50 rounded-lg p-6 border border-slate-700">
+                                            <h3 class="text-lg font-semibold text-white mb-4">风险分布</h3>
+                                            <div id="riskChart"></div>
+                                        </div>
+                                        
+                                        <!-- Risk Trend -->
+                                        <div class="bg-slate-800/50 rounded-lg p-6 border border-slate-700">
+                                            <h3 class="text-lg font-semibold text-white mb-4">风险趋势</h3>
+                                            <div id="trendChart"></div>
+                                        </div>
+                                    </div>
+                                    
+                                    <!-- Recent Risks -->
+                                    <div class="bg-slate-800/50 rounded-lg border border-slate-700">
+                                        <div class="px-6 py-4 border-b border-slate-700">
+                                            <h3 class="text-lg font-semibold text-white">最近风险事件</h3>
+                                        </div>
+                                        <div class="divide-y divide-slate-700">
+                                            {{#each risks.slice(0, 5) as risk}}
+                                                <div class="px-6 py-4 hover:bg-slate-700/30 transition">
+                                                    <div class="flex items-center justify-between">
+                                                        <div class="flex items-center space-x-3">
+                                                            <span class="risk-badge {{utils.getRiskLevelClass(risk.level)}}">{{risk.level}}</span>
+                                                            <div>
+                                                                <p class="text-sm font-medium text-white">{{risk.title}}</p>
+                                                                <p class="text-xs text-slate-400">{{risk.source}} · {{utils.formatDate(risk.created_at)}}</p>
+                                                            </div>
+                                                        </div>
+                                                        <div class="flex space-x-2">
+                                                            <button onclick={() => this.assessRisk(risk.id)} class="px-2 py-1 text-xs bg-blue-500/20 text-blue-400 rounded hover:bg-blue-500/30">评估</button>
+                                                            <button onclick={() => this.mitigateRisk(risk.id)} class="px-2 py-1 text-xs bg-green-500/20 text-green-400 rounded hover:bg-green-500/30">处置</button>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            {{/each}}
+                                            {{#if risks.length === 0}}
+                                                <div class="px-6 py-8 text-center text-slate-400">暂无风险事件</div>
+                                            {{/if}}
+                                        </div>
+                                    </div>
+                                </div>
+                            {{/if}}
+                            
+                            {{#if activeTab === 'risks'}}
+                                <!-- Risks View -->
+                                <div class="bg-slate-800/50 rounded-lg border border-slate-700">
+                                    <div class="px-6 py-4 border-b border-slate-700 flex justify-between items-center">
+                                        <h3 class="text-lg font-semibold text-white">风险事件列表</h3>
+                                        <button onclick={() => this.refreshData()} class="px-3 py-1.5 bg-blue-500/20 text-blue-400 rounded hover:bg-blue-500/30 text-sm">刷新</button>
+                                    </div>
+                                    <div class="overflow-x-auto">
+                                        <table class="w-full">
+                                            <thead class="bg-slate-700/50">
+                                                <tr>
+                                                    <th class="px-4 py-3 text-left text-xs font-medium text-slate-400 uppercase">等级</th>
+                                                    <th class="px-4 py-3 text-left text-xs font-medium text-slate-400 uppercase">标题</th>
+                                                    <th class="px-4 py-3 text-left text-xs font-medium text-slate-400 uppercase">类别</th>
+                                                    <th class="px-4 py-3 text-left text-xs font-medium text-slate-400 uppercase">来源</th>
+                                                    <th class="px-4 py-3 text-left text-xs font-medium text-slate-400 uppercase">状态</th>
+                                                    <th class="px-4 py-3 text-left text-xs font-medium text-slate-400 uppercase">时间</th>
+                                                    <th class="px-4 py-3 text-left text-xs font-medium text-slate-400 uppercase">操作</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody class="divide-y divide-slate-700">
+                                                {{#each risks as risk}}
+                                                    <tr class="hover:bg-slate-700/30">
+                                                        <td class="px-4 py-3"><span class="risk-badge {{utils.getRiskLevelClass(risk.level)}}">{{risk.level}}</span></td>
+                                                        <td class="px-4 py-3 text-sm text-white">{{risk.title}}</td>
+                                                        <td class="px-4 py-3 text-sm text-slate-400">{{risk.category}}</td>
+                                                        <td class="px-4 py-3 text-sm text-slate-400">{{risk.source}}</td>
+                                                        <td class="px-4 py-3 text-sm"><span class="px-2 py-0.5 bg-slate-600/50 text-slate-300 rounded text-xs">{{risk.status}}</span></td>
+                                                        <td class="px-4 py-3 text-sm text-slate-400">{{utils.formatDate(risk.created_at)}}</td>
+                                                        <td class="px-4 py-3">
+                                                            <div class="flex space-x-1">
+                                                                <button onclick={() => this.assessRisk(risk.id)} class="p-1.5 bg-blue-500/20 text-blue-400 rounded hover:bg-blue-500/30" title="评估">⚡</button>
+                                                                <button onclick={() => this.mitigateRisk(risk.id)} class="p-1.5 bg-green-500/20 text-green-400 rounded hover:bg-green-500/30" title="处置">🛡️</button>
+                                                                <button onclick={() => this.viewTraceChain(risk.id)} class="p-1.5 bg-purple-500/20 text-purple-400 rounded hover:bg-purple-500/30" title="追溯链">🔗</button>
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                {{/each}}
+                                            </tbody>
+                                        </table>
+                                        {{#if risks.length === 0}}
+                                            <div class="px-6 py-12 text-center text-slate-400">暂无数据</div>
+                                        {{/if}}
+                                    </div>
+                                </div>
+                            {{/if}}
+                            
+                            {{#if activeTab === 'rules'}}
+                                <!-- Rules View -->
+                                <div class="bg-slate-800/50 rounded-lg border border-slate-700">
+                                    <div class="px-6 py-4 border-b border-slate-700">
+                                        <h3 class="text-lg font-semibold text-white">风控规则库</h3>
+                                        <p class="text-sm text-slate-400 mt-1">共 {{rules.length}} 条规则</p>
+                                    </div>
+                                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 p-6">
+                                        {{#each rules as rule}}
+                                            <div class="bg-slate-700/30 rounded-lg p-4 border border-slate-600">
+                                                <div class="flex items-center justify-between mb-2">
+                                                    <span class="risk-badge {{utils.getRiskLevelClass(rule.severity)}}">{{rule.severity}}</span>
+                                                    <span class="text-xs text-slate-400">{{rule.category}}</span>
+                                                </div>
+                                                <h4 class="font-medium text-white mb-1">{{rule.name}}</h4>
+                                                <p class="text-sm text-slate-400 mb-3">{{rule.description}}</p>
+                                                <div class="flex items-center justify-between text-xs text-slate-500">
+                                                    <span>匹配 {{rule.match_count}次}</span>
+                                                    <span class="{{rule.enabled ? 'text-green-400' : 'text-red-400'}}">{{rule.enabled ? '已启用' : '已禁用'}}</span>
+                                                </div>
+                                            </div>
+                                        {{/each}}
+                                    </div>
+                                    {{#if rules.length === 0}}
+                                        <div class="px-6 py-12 text-center text-slate-400">暂无规则</div>
+                                    {{/if}}
+                                </div>
+                            {{/if}}
+                            
+                            {{#if activeTab === 'audit'}}
+                                <!-- Audit Logs View -->
+                                <div class="bg-slate-800/50 rounded-lg border border-slate-700">
+                                    <div class="px-6 py-4 border-b border-slate-700">
+                                        <h3 class="text-lg font-semibold text-white">审计日志</h3>
+                                    </div>
+                                    <div class="divide-y divide-slate-700 max-h-96 overflow-y-auto">
+                                        {{#each auditLogs as log}}
+                                            <div class="px-6 py-3 hover:bg-slate-700/30">
+                                                <div class="flex items-center space-x-3">
+                                                    <span class="px-2 py-0.5 bg-purple-500/20 text-purple-400 rounded text-xs">{{log.agent_name}}</span>
+                                                    <span class="text-sm text-white">{{log.action}}</span>
+                                                    <span class="text-xs text-slate-500">→ {{log.target_type}}</span>
+                                                </div>
+                                                <p class="text-xs text-slate-500 mt-1">{{utils.formatDate(log.timestamp)}}</p>
+                                            </div>
+                                        {{/each}}
+                                        {{#if auditLogs.length === 0}}
+                                            <div class="px-6 py-12 text-center text-slate-400">暂无日志</div>
+                                        {{/if}}
+                                    </div>
+                                </div>
+                            {{/if}}
+                            
+                            {{#if activeTab === 'agents'}}
+                                <!-- Agent Status View -->
+                                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                                    {{#each Object.entries(agents) as [name, agent]}}
+                                        <div class="bg-slate-800/50 rounded-lg border border-slate-700 p-6">
+                                            <div class="flex items-center justify-between mb-4">
+                                                <h3 class="font-semibold text-white capitalize">{{name}}</h3>
+                                                <div class="flex items-center space-x-2">
+                                                    <div class="w-2 h-2 rounded-full {{utils.getAgentStatusColor(agent.status)}} {{agent.status === 'assessing' || agent.status === 'running' ? 'agent-active' : ''}}"></div>
+                                                    <span class="text-sm text-slate-400">{{agent.status}}</span>
+                                                </div>
+                                            </div>
+                                            <div class="space-y-2 text-sm">
+                                                <div class="flex justify-between">
+                                                    <span class="text-slate-400">完成任务</span>
+                                                    <span class="text-green-400">{{agent.tasks_completed || 0}}</span>
+                                                </div>
+                                                <div class="flex justify-between">
+                                                    <span class="text-slate-400">失败任务</span>
+                                                    <span class="text-red-400">{{agent.tasks_failed || 0}}</span>
+                                                </div>
+                                                <div class="flex justify-between">
+                                                    <span class="text-slate-400">当前任务</span>
+                                                    <span class="text-blue-400">{{agent.current_task || '无'}}</span>
+                                                </div>
+                                            </div>
+                                            {{#if agent.capabilities && agent.capabilities.length > 0}}
+                                                <div class="mt-4">
+                                                    <p class="text-xs text-slate-500 mb-2">能力</p>
+                                                    <div class="flex flex-wrap gap-1">
+                                                        {{#each agent.capabilities.slice(0, 3) as cap}}
+                                                            <span class="px-2 py-0.5 bg-slate-700 text-slate-400 rounded text-xs">{{cap}}</span>
+                                                        {{/each}}
+                                                    </div>
+                                                </div>
+                                            {{/if}}
+                                        </div>
+                                    {{/each}}
+                                </div>
+                                
+                                <!-- Agent Pipeline -->
+                                <div class="mt-6 bg-slate-800/50 rounded-lg border border-slate-700 p-6">
+                                    <h3 class="text-lg font-semibold text-white mb-4">风险处置工作流</h3>
+                                    <div class="flex items-center justify-between">
+                                        <div class="flex-1 text-center">
+                                            <div class="w-12 h-12 mx-auto bg-blue-500/20 rounded-full flex items-center justify-center mb-2">
+                                                <span class="text-xl">🛡️</span>
+                                            </div>
+                                            <p class="text-sm text-white">Sentinel</p>
+                                            <p class="text-xs text-slate-400">态势感知</p>
+                                        </div>
+                                        <div class="flex-1 flex justify-center">
+                                            <svg class="w-8 h-8 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6"></path>
+                                            </svg>
+                                        </div>
+                                        <div class="flex-1 text-center">
+                                            <div class="w-12 h-12 mx-auto bg-purple-500/20 rounded-full flex items-center justify-center mb-2">
+                                                <span class="text-xl">🔍</span>
+                                            </div>
+                                            <p class="text-sm text-white">Scanner</p>
+                                            <p class="text-xs text-slate-400">规则扫描</p>
+                                        </div>
+                                        <div class="flex-1 flex justify-center">
+                                            <svg class="w-8 h-8 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6"></path>
+                                            </svg>
+                                        </div>
+                                        <div class="flex-1 text-center">
+                                            <div class="w-12 h-12 mx-auto bg-yellow-500/20 rounded-full flex items-center justify-center mb-2">
+                                                <span class="text-xl">📊</span>
+                                            </div>
+                                            <p class="text-sm text-white">Evaluator</p>
+                                            <p class="text-xs text-slate-400">风险评估</p>
+                                        </div>
+                                        <div class="flex-1 flex justify-center">
+                                            <svg class="w-8 h-8 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6"></path>
+                                            </svg>
+                                        </div>
+                                        <div class="flex-1 text-center">
+                                            <div class="w-12 h-12 mx-auto bg-orange-500/20 rounded-full flex items-center justify-center mb-2">
+                                                <span class="text-xl">⚡</span>
+                                            </div>
+                                            <p class="text-sm text-white">Mitigator</p>
+                                            <p class="text-xs text-slate-400">风险处置</p>
+                                        </div>
+                                        <div class="flex-1 flex justify-center">
+                                            <svg class="w-8 h-8 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6"></path>
+                                            </svg>
+                                        </div>
+                                        <div class="flex-1 text-center">
+                                            <div class="w-12 h-12 mx-auto bg-green-500/20 rounded-full flex items-center justify-center mb-2">
+                                                <span class="text-xl">📋</span>
+                                            </div>
+                                            <p class="text-sm text-white">Auditor</p>
+                                            <p class="text-xs text-slate-400">审计追溯</p>
+                                        </div>
+                                    </div>
+                                </div>
+                            {{/if}}
+                        </main>
+                    </div>
+                `
+            });
+        }
+
+        // Initialize app
+        const app = createApp();
+    </script>
+</body>
+</html>
